@@ -2,6 +2,21 @@
 
 Добрый день, предоставляю мое решение экзамена.
 
+## Что где (по пунктам ТЗ)
+
+**Backtester:**
+- Integrated backtest engine - `src/engine.py` (event loop + trade-based matching)
+- Sample dataset - `data/MD/sample/` (1 час, ~7k LOB snaps, ~58k trades)
+- Configs - `configs/default.yaml` (параметры всех стратегий и grid sweep'а)
+- Performance report - `notebooks/report.ipynb`
+- Technical documentation - см. "Архитектура" ниже
+
+**Strategy:**
+- Source code - `src/strategies.py` (Baseline, AvellanedaStoikov2008, microprice)
+- Model description - см. "Алгоритм Avellaneda-Stoikov 2008"
+- Performance results - `notebooks/report.ipynb`
+- Improvement roadmap - см. "Калибровка sigma" и "Расширения базовой модели"
+
 ## Что внутри
 
 ```
@@ -17,9 +32,54 @@ src/
 notebooks/
   report.ipynb    Бэктест трёх стратегий, подбор параметров, графики
 
+configs/
+  default.yaml    Параметры стратегий, движка, grid sweep'а
+
 data/MD/          Полные LOB+trades CSV
 data/MD/sample/   Урезанный кусок для быстрого dev
 ```
+
+## Архитектура
+
+```
+data/MD/sample/lob.csv     ──┐
+data/MD/sample/trades.csv  ──┴── reader.stream_events (k-way merge по ts)
+                                        │
+                                        ▼
+                                BacktestEngine
+                                ├── snap  -> LOB.apply_snapshot
+                                │           -> Strategy.on_market_event (раз в 100ms)
+                                │           -> OrderManager (place/cancel)
+                                │           -> Metrics.mark_to_market (раз в 1s)
+                                │
+                                └── trade -> match_against_trade
+                                            -> Metrics.record_fill
+                                            -> Strategy.on_fill
+```
+
+**Жизненный цикл итерации `BacktestEngine.run()`:**
+
+1. Читаем событие `(ts, kind, data)` из стримящего ридера (без загрузки в память).
+2. Если `kind == 'snap'`:
+   - `lob.apply_snapshot(data)` обновляет top-25 уровней.
+   - `_maybe_requote(ts)`: раз в 100ms просим стратегию пересчитать котировки,
+     старые ордера снимаем, новые ставим.
+   - `_maybe_mtm(ts)`: раз в 1s пишем PnL в time-series.
+3. Если `kind == 'trade'`:
+   - Проходим по активным ордерам, исполняем тех у кого цена совпадает с
+     направлением сделки. Размер fill'а ограничен размером trade'а
+     (без queue position).
+
+**Контракт стратегии:**
+- `on_market_event(ts_us, lob) -> list[(side, price_fp, size)]` - возвращает котировки
+- `on_fill(ts_us, side, price_fp, size, lob) -> None` - колбэк после исполнения
+
+**Fixed-point цены:** все цены `int` с `PRICE_SCALE = 10_000_000`. Tick 1e-7 float = 1 fp.
+Так избегаем floating-point ошибок в сравнениях.
+
+**Trade-based matching:** наш лимит исполняется только если реальный trade прошёл
+через его уровень. Консервативная модель без queue position. Альтернатива (fill
+при сдвиге best price) переоценивает fill rate.
 
 ## Setup
 
