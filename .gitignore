@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Data — обычно гитить нельзя из-за размера и лицензий
+data/*
+!data/.gitkeep
+!data/README.md
+
+# Results — генерятся, не коммитим
+results/*
+!results/.gitkeep
+
+# Notebooks checkpoints
+.ipynb_checkpoints/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
